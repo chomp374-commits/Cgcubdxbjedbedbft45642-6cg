@@ -118,7 +118,7 @@ const sign = new THREE.Mesh(new THREE.PlaneGeometry(3,0.75), new THREE.MeshBasic
 sign.position.set(0,2.4,8); scene.add(sign);
 
 // ================= HANDS =================
-const HAND_R = 0.09;
+const HAND_R = 0.14;
 const hands = [0,1].map(i => {
   const grip = renderer.xr.getControllerGrip(i);
   const orb = new THREE.Mesh(new THREE.SphereGeometry(HAND_R,20,16),
@@ -166,7 +166,7 @@ function moveRig(dt){
   for (const h of hands){
     local.copy(h.grip.position);
     // ignore hands that are not tracked yet (they sit at the rig origin and would hold you in the air)
-    const tracked = h.connected && local.lengthSq() > 0.0001;
+    const tracked = local.lengthSq() > 0.0001;
     let t = false;
     if (tracked){ world.copy(local).add(rig.position); t = touchingSurface(world); }
     if (t && h.touching){ move.add(h.last.clone().sub(local)); count++; }
