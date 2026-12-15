@@ -1,0 +1,301 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Locomotion Test</title>
+<meta name="robots" content="noindex">
+<style>
+body{margin:0;background:#070912;color:#bfe;font-family:system-ui,sans-serif;overflow:hidden}
+#info{position:fixed;top:14px;left:14px;max-width:320px;font-size:14px;opacity:.85;line-height:1.4}
+#info b{font-size:18px;letter-spacing:.08em}
+</style>
+<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}</script>
+</head><body>
+<div id="info"><b>LOCOMOTION TEST</b><br>Press Enter VR. Push against the floor, walls and ledges with your hands to move. Release to keep your momentum.<br>Role: <span id="role"></span></div>
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+
+// ================= ROLES =================
+// CHANGE THESE CODES. Open the page with ?key=YOURCODE on the end of the link
+// to unlock a role (it is remembered in that browser afterwards).
+const KEYS = { 'CHANGE-ME-OWNER':'owner', 'CHANGE-ME-ADMIN':'admin', 'CHANGE-ME-MOD':'moderator', 'CHANGE-ME-STAFF':'staff' };
+const ROLES = {
+  player:    {rank:0, label:'',          color:'#ffffff', hex:0x8899aa},
+  staff:     {rank:1, label:'STAFF',     color:'#39d0ff', hex:0x39d0ff},
+  moderator: {rank:2, label:'MODERATOR', color:'#39ffb0', hex:0x39ffb0},
+  admin:     {rank:3, label:'ADMIN',     color:'#ff5959', hex:0xff5959},
+  owner:     {rank:4, label:'OWNER',     color:'#ffd23f', hex:0xffd23f}
+};
+let savedKey = new URLSearchParams(location.search).get('key');
+try {
+  if (savedKey) localStorage.setItem('gtKey', savedKey);
+  else savedKey = localStorage.getItem('gtKey');
+} catch (e) {}
+const myRole = KEYS[savedKey] || 'player';
+const myRank = ROLES[myRole].rank;
+document.getElementById('role').textContent = ROLES[myRole].label || 'PLAYER';
+
+// ================= SCENE =================
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor'); // y = 0 is the real floor
+document.body.appendChild(renderer.domElement);
+document.body.appendChild(VRButton.createButton(renderer));
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x070912);
+scene.fog = new THREE.Fog(0x070912, 15, 60);
+scene.add(new THREE.HemisphereLight(0x88aaff, 0x112233, 1.2));
+const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+sun.position.set(8,20,6); scene.add(sun);
+
+const camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.05, 200);
+const rig = new THREE.Group();
+rig.add(camera);
+rig.position.set(0,0,12);
+scene.add(rig);
+camera.position.set(0,1.6,0); // desktop preview height; VR overrides it
+
+// ---------- text helpers ----------
+function labelTexture(text, fg, bg, w=640, h=128, font=34){
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d');
+  x.fillStyle = bg; x.fillRect(0,0,w,h);
+  x.font = 'bold ' + font + 'px system-ui, sans-serif';
+  x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillStyle = fg; x.fillText(text, w/2, h/2);
+  return new THREE.CanvasTexture(c);
+}
+function tagSprite(name, roleKey){
+  const r = ROLES[roleKey];
+  const c = document.createElement('canvas'); c.width = 512; c.height = 128;
+  const x = c.getContext('2d');
+  x.fillStyle = 'rgba(8,12,28,.85)'; x.fillRect(0,0,512,128);
+  x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.font = 'bold 44px system-ui, sans-serif'; x.fillStyle = '#fff';
+  x.fillText(name, 256, r.label ? 40 : 64);
+  if (r.label){ // badge only shows for staff roles
+    x.font = 'bold 36px system-ui, sans-serif'; x.fillStyle = r.color;
+    x.fillText('[ ' + r.label + ' ]', 256, 92);
+  }
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c), transparent:true}));
+  s.scale.set(0.8,0.2,1);
+  return s;
+}
+
+// ---------- arena ----------
+const solids = []; // {box, walk}
+function addBox(x,y,z,w,h,d,color=0x1b2238,glow=0x39d0ff,walk=true){
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d),
+    new THREE.MeshStandardMaterial({color,roughness:.6,metalness:.2}));
+  m.position.set(x,y,z); m.updateMatrixWorld(true); scene.add(m);
+  m.add(new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry), new THREE.LineBasicMaterial({color:glow})));
+  solids.push({box:new THREE.Box3().setFromObject(m), walk});
+  return m;
+}
+addBox(0,-0.5,0,40,1,40,0x10162a,0x2255aa);   // floor, top at y = 0
+addBox(0,5,-20,40,10,1);
+addBox(0,5,20,40,10,1);
+addBox(-20,5,0,1,10,40);
+addBox(20,5,0,1,10,40);
+scene.add(new THREE.GridHelper(40,40,0x2255aa,0x16203a));
+for (const [x,z] of [[-8,-6],[8,-6],[-8,6],[8,6]]) addBox(x,3,z,1.2,6,1.2);          // pillars
+for (let i=0;i<6;i++) addBox(-14,0.3+i*0.6,-14+i*1.2,4,0.6,1.2,0x1b2238,0xff59c8); // stairs
+addBox(14,4,-19,10,8,0.5,0x141a30,0x39ffb0,false);                                    // climbing wall
+for (let r=0;r<6;r++) for (let c=0;c<4;c++)
+  addBox(10.5+c*2.3+(r%2)*0.8,1+r*1.3,-18.5,0.7,0.2,0.5,0x39ffb0,0xffffff);          // ledges
+addBox(0,2.5,-8,4,0.4,4,0x1b2238,0xffd23f);                                           // platforms
+addBox(-6,4.5,-12,3,0.4,3,0x1b2238,0xffd23f);
+addBox(6,6,-12,3,0.4,3,0x1b2238,0xffd23f);
+const ramp = addBox(0,1,6,6,0.4,8,0x1b2238,0xff59c8,false);                           // slab to grab
+ramp.rotation.x = -0.35; ramp.updateMatrixWorld(true);
+solids[solids.length-1].box.setFromObject(ramp);
+
+// sign by the spawn
+const sign = new THREE.Mesh(new THREE.PlaneGeometry(3,0.75), new THREE.MeshBasicMaterial({
+  map: labelTexture(myRank >= 2 ? 'ROLE: ' + ROLES[myRole].label + ' - hammer in right hand' : 'ROLE: ' + (ROLES[myRole].label || 'PLAYER'), '#bfe', '#0b1022', 768, 192, 44)}));
+sign.position.set(0,2.4,8); scene.add(sign);
+
+// ================= HANDS =================
+const HAND_R = 0.09;
+const hands = [0,1].map(i => {
+  const grip = renderer.xr.getControllerGrip(i);
+  const orb = new THREE.Mesh(new THREE.SphereGeometry(HAND_R,20,16),
+    new THREE.MeshStandardMaterial({color:i?0xff59c8:0x39d0ff, emissive:i?0xff59c8:0x39d0ff, emissiveIntensity:.6}));
+  grip.add(orb); rig.add(grip);
+  const h = {grip, last:new THREE.Vector3(), touching:false, connected:false};
+  grip.addEventListener('connected', () => { h.connected = true; });
+  grip.addEventListener('disconnected', () => { h.connected = false; h.touching = false; });
+  return h;
+});
+
+// your own nameplate on your left wrist (only shows a badge if you are staff)
+const selfTag = tagSprite('You', myRole);
+selfTag.scale.set(0.4,0.1,1); selfTag.position.set(0,0.12,0.05);
+hands[0].grip.add(selfTag);
+
+function touchingSurface(p){
+  const c = new THREE.Vector3();
+  for (const s of solids){
+    s.box.clampPoint(p,c);
+    if (c.distanceToSquared(p) < HAND_R*HAND_R) return true;
+  }
+  return false;
+}
+
+// ================= MOVEMENT + GRAVITY =================
+const vel = new THREE.Vector3();
+const GRAVITY = 9.8, MAX_SPEED = 14;
+const local = new THREE.Vector3(), world = new THREE.Vector3(), move = new THREE.Vector3();
+
+// height of the highest walkable surface under (x,z) that is at or below our feet
+function groundHeight(x, z, fromY){
+  let best = 0;
+  for (const s of solids){
+    const b = s.box;
+    if (!s.walk) continue;
+    if (x > b.min.x && x < b.max.x && z > b.min.z && z < b.max.z && b.max.y <= fromY + 0.35 && b.max.y > best) best = b.max.y;
+  }
+  return best;
+}
+
+function moveRig(dt){
+  move.set(0,0,0);
+  let count = 0;
+  for (const h of hands){
+    local.copy(h.grip.position);
+    // ignore hands that are not tracked yet (they sit at the rig origin and would hold you in the air)
+    const tracked = h.connected && local.lengthSq() > 0.0001;
+    let t = false;
+    if (tracked){ world.copy(local).add(rig.position); t = touchingSurface(world); }
+    if (t && h.touching){ move.add(h.last.clone().sub(local)); count++; }
+    h.touching = t;
+    h.last.copy(local);
+  }
+  if (count > 0){
+    move.divideScalar(count);
+    rig.position.add(move);
+    vel.copy(move).divideScalar(Math.max(dt,0.001));
+  } else {
+    vel.y -= GRAVITY * dt;               // gravity whenever no hand is gripping
+    rig.position.addScaledVector(vel, dt);
+  }
+  vel.clampLength(0, MAX_SPEED);
+
+  // land on the floor or any platform under your head
+  const gh = groundHeight(rig.position.x + camera.position.x, rig.position.z + camera.position.z, rig.position.y);
+  if (rig.position.y <= gh){
+    rig.position.y = gh;
+    if (vel.y < 0) vel.y = 0;
+    vel.x *= 0.85; vel.z *= 0.85;
+  }
+  rig.position.x = THREE.MathUtils.clamp(rig.position.x,-19,19);
+  rig.position.z = THREE.MathUtils.clamp(rig.position.z,-19,19);
+}
+
+// ================= TOAST (messages floating in front of you) =================
+const toastSprite = new THREE.Sprite(new THREE.SpriteMaterial({transparent:true, depthTest:false}));
+toastSprite.scale.set(1.6,0.32,1); toastSprite.position.set(0,-0.3,-1.2);
+toastSprite.renderOrder = 10; toastSprite.visible = false;
+camera.add(toastSprite);
+let toastT = 0;
+function toast(msg){
+  toastSprite.material.map = labelTexture(msg, '#ffffff', '#0b1022');
+  toastSprite.material.needsUpdate = true;
+  toastSprite.visible = true; toastT = 2;
+}
+
+// ================= PRACTICE PLAYERS (bots with nameplates) =================
+// They show how badges look on other people. Real multiplayer needs a server.
+const botDefs = [
+  {name:'BigBanana', role:'player'}, {name:'NovaMod', role:'moderator'}, {name:'RexAdmin', role:'admin'},
+  {name:'TheOwner', role:'owner'}, {name:'HelperJay', role:'staff'}, {name:'Rando', role:'player'}
+];
+const bots = botDefs.map((d,i) => {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({color:ROLES[d.role].hex, roughness:.5});
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.25,0.6,4,12), mat); body.position.y = 0.75;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.2,16,12), mat); head.position.y = 1.4;
+  const tag = tagSprite(d.name, d.role); tag.position.y = 1.85;
+  g.add(body, head, tag);
+  g.userData = {name:d.name, role:d.role, a:i/botDefs.length*Math.PI*2, alive:true, vel:new THREE.Vector3(), t:0, cd:0};
+  scene.add(g);
+  return g;
+});
+
+function updateBots(dt){
+  const time = performance.now()/1000;
+  for (const b of bots){
+    const u = b.userData;
+    if (u.cd > 0) u.cd -= dt;
+    if (u.alive){
+      u.a += dt*0.25;
+      b.position.set(Math.cos(u.a)*7, Math.abs(Math.sin(time*2+u.a*3))*0.05, Math.sin(u.a)*7 - 2);
+      b.rotation.set(0, -u.a, 0);
+    } else {
+      u.vel.y -= GRAVITY*dt;
+      b.position.addScaledVector(u.vel, dt);
+      if (b.position.y < 0){ b.position.y = 0; u.vel.set(0,0,0); }
+      b.rotation.x += dt*8;
+      u.t += dt;
+      if (u.t > 4){ u.alive = true; b.rotation.set(0,0,0); } // kicked players rejoin after 4s
+    }
+  }
+}
+
+// ================= KICK HAMMER (moderator and above) =================
+let hammerHead = null;
+if (myRank >= 2){
+  const hammer = new THREE.Group();
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.02,0.02,0.5,12), new THREE.MeshStandardMaterial({color:0x553322}));
+  handle.rotation.x = Math.PI/2; handle.position.z = -0.2;
+  hammerHead = new THREE.Mesh(new THREE.BoxGeometry(0.3,0.16,0.16),
+    new THREE.MeshStandardMaterial({color:ROLES[myRole].hex, emissive:ROLES[myRole].hex, emissiveIntensity:.4}));
+  hammerHead.position.z = -0.48;
+  const kickTex = labelTexture('KICK', '#ffffff', '#b00020', 256, 110, 70);
+  for (const s of [1,-1]){
+    const p = new THREE.Mesh(new THREE.PlaneGeometry(0.28,0.12), new THREE.MeshBasicMaterial({map:kickTex}));
+    p.position.y = 0.081*s; p.rotation.x = -Math.PI/2*s;
+    hammerHead.add(p);
+  }
+  hammer.add(handle, hammerHead);
+  hands[1].grip.add(hammer);
+}
+
+const hw = new THREE.Vector3(), cen = new THREE.Vector3();
+function tryKick(b){
+  const u = b.userData, r = ROLES[u.role];
+  if (u.role === 'owner'){ toast('Owners cannot be kicked'); return; }
+  if (r.rank >= myRank){ toast("Can't kick equal or higher rank"); return; }
+  const dir = b.position.clone().sub(hw).setY(0).normalize();
+  u.alive = false; u.t = 0; u.vel.set(dir.x*6, 7, dir.z*6);
+  toast('Kicked ' + u.name);
+}
+function updateHammer(){
+  if (!hammerHead) return;
+  hammerHead.getWorldPosition(hw);
+  for (const b of bots){
+    const u = b.userData;
+    if (!u.alive || u.cd > 0) continue;
+    cen.set(b.position.x, b.position.y + 0.9, b.position.z);
+    if (cen.distanceTo(hw) < 0.55){ u.cd = 1; tryKick(b); }  // contact = kick
+  }
+}
+
+// ================= LOOP =================
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  if (renderer.xr.isPresenting) moveRig(dt);
+  updateBots(dt);
+  updateHammer();
+  if (toastT > 0){ toastT -= dt; if (toastT <= 0) toastSprite.visible = false; }
+  renderer.render(scene, camera);
+});
+addEventListener('resize', () => {
+  camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+});
+</script>
+</body></html>
